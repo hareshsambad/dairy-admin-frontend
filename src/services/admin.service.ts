@@ -17,6 +17,12 @@ export interface PlanSummary {
   whatsappCost: number;
   margin: number;
   marginPercent: number;
+  periodMonths: number;
+  periodLabel: string;
+  periodPrice: number;
+  periodSavings: number;
+  periodMargin: number;
+  renewsAt: string | null;
 }
 
 export interface PlanUpdate {
@@ -25,6 +31,7 @@ export interface PlanUpdate {
   weekly: boolean;
   daily: boolean;
   qr: boolean;
+  periodMonths: number;
 }
 
 export const adminService = {

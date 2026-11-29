@@ -14,6 +14,13 @@ const RATES = {
   daily: { label: 'Daily', price: 899, messages: 3000 },
   qr: { label: 'QR (month-end)', price: 100, messages: 0 },
 } as const
+// Billing period (months) -> discount; quota stays per month.
+const PERIODS = [
+  { months: 1, label: 'Monthly', discount: 0 },
+  { months: 3, label: 'Quarterly (5% off)', discount: 0.05 },
+  { months: 6, label: '6 months (10% off)', discount: 0.1 },
+  { months: 12, label: 'Yearly (2 months free)', discount: 2 / 12 },
+]
 type Addon = 'biweekly' | 'weekly' | 'daily' | 'qr'
 const ADDONS: Addon[] = ['biweekly', 'weekly', 'daily', 'qr']
 
@@ -34,7 +41,20 @@ function preview(draft: PlanUpdate) {
   const price = keys.reduce((s, k) => s + RATES[k].price, 0) * blocks
   const quota = keys.reduce((s, k) => s + RATES[k].messages, 0) * blocks
   const cost = quota * 0.15 + (draft.qr ? draft.customers * 0.6 : 0)
-  return { price, quota, cost, margin: price - cost, pct: price ? Math.round(((price - cost) / price) * 100) : 0 }
+  const months = draft.periodMonths
+  const discount = PERIODS.find((p) => p.months === months)?.discount ?? 0
+  const total = Math.round(price * months * (1 - discount))
+  const monthly = total / months
+  return {
+    monthly,
+    quota,
+    cost,
+    months,
+    total,
+    savings: price * months - total,
+    periodMargin: total - cost * months,
+    pct: monthly ? Math.round(((monthly - cost) / monthly) * 100) : 0,
+  }
 }
 
 function draftFrom(plan?: PlanSummary): PlanUpdate {
@@ -45,6 +65,7 @@ function draftFrom(plan?: PlanSummary): PlanUpdate {
     weekly: paid && plan!.features.weekly,
     daily: paid && plan!.features.daily,
     qr: paid && plan!.features.qr,
+    periodMonths: plan?.periodMonths ?? 1,
   }
 }
 
@@ -171,7 +192,7 @@ export function SubscriptionsPage() {
                 <tr>
                   <th className="px-5 py-3.5">Dairy</th>
                   <th className="px-5 py-3.5">Status & usage</th>
-                  <th className="px-5 py-3.5">Customer plan</th>
+                  <th className="px-5 py-3.5">Customer plan & billing</th>
                   <th className="px-5 py-3.5">Messages</th>
                   <th className="px-5 py-3.5">Price / quota / margin</th>
                   <th className="px-5 py-3.5 text-right">Action</th>
@@ -213,6 +234,22 @@ export function SubscriptionsPage() {
                             </option>
                           ))}
                         </select>
+                        <select
+                          aria-label={`Billing period for ${row.dairyName}`}
+                          value={draft.periodMonths}
+                          disabled={!draft.customers}
+                          onChange={(e) => set({ periodMonths: Number(e.target.value) })}
+                          className="mt-2 block rounded-xl border border-[#EAE9F2] bg-[#F8F7FB] px-3 py-1.5 text-xs font-semibold text-[#192342] focus:border-[#4768E8] focus:bg-white focus:outline-none disabled:opacity-40"
+                        >
+                          {PERIODS.map((p) => (
+                            <option key={p.months} value={p.months}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                        {row.plan?.renewsAt && (
+                          <div className="mt-1 text-[11px] text-slate-500">Renews {row.plan.renewsAt.slice(0, 10)}</div>
+                        )}
                         {tooSmall && <div className="mt-1 text-[11px] text-[#DE3C4B]">Smaller than current {row.customerCount} customers</div>}
                       </td>
                       <td className="px-5 py-4">
@@ -242,10 +279,22 @@ export function SubscriptionsPage() {
                       <td className="px-5 py-4">
                         {p ? (
                           <div className="space-y-0.5">
-                            <div className="text-sm font-bold text-[#192342]">{rupee(p.price)}/mo</div>
-                            <div className="text-[11px] text-slate-500">{p.quota.toLocaleString('en-IN')} msgs · cost {rupee(p.cost)}</div>
+                            <div className="text-sm font-bold text-[#192342]">
+                              {rupee(p.total)}
+                              <span className="text-[11px] font-medium text-slate-500">
+                                {p.months === 1 ? ' /month' : ` for ${p.months} months`}
+                              </span>
+                            </div>
+                            {p.months > 1 && (
+                              <div className="text-[11px] text-slate-500">
+                                {rupee(Math.round(p.monthly))}/mo · saves {rupee(p.savings)}
+                              </div>
+                            )}
+                            <div className="text-[11px] text-slate-500">
+                              {p.quota.toLocaleString('en-IN')} msgs/month · cost {rupee(p.cost * p.months)}
+                            </div>
                             <div className="text-[11px] font-semibold text-[#1E8E42]">
-                              Margin {rupee(p.margin)} ({p.pct}%)
+                              Margin {rupee(p.periodMargin)} ({p.pct}%)
                             </div>
                           </div>
                         ) : (
