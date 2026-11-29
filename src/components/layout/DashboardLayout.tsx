@@ -11,6 +11,7 @@ import {
   Building2,
   Users,
   Receipt,
+  CreditCard,
   Mail,
   Phone,
   Shield,
@@ -71,6 +72,12 @@ export function DashboardLayout() {
       icon: Building2,
       activeMatch: (pathname: string) =>
         pathname === '/distributors' || pathname.startsWith('/distributors/'),
+    },
+    {
+      name: 'Subscriptions',
+      path: '/subscriptions',
+      icon: CreditCard,
+      activeMatch: (pathname: string) => pathname === '/subscriptions',
     },
     {
       name: 'Customers',

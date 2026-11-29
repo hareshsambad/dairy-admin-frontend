@@ -6,7 +6,33 @@ import type {
   TransactionItem,
 } from '../types';
 
+export interface PlanSummary {
+  status: 'trial' | 'active' | 'expired';
+  customers: number | null;
+  features: { monthly: boolean; biweekly: boolean; weekly: boolean; daily: boolean; qr: boolean };
+  quota: number;
+  used: number;
+  trialEndsAt: string;
+  price: number;
+  whatsappCost: number;
+  margin: number;
+  marginPercent: number;
+}
+
+export interface PlanUpdate {
+  customers: number | null;
+  biweekly: boolean;
+  weekly: boolean;
+  daily: boolean;
+  qr: boolean;
+}
+
 export const adminService = {
+  async updateDistributorPlan(did: string, plan: PlanUpdate): Promise<{ plan: PlanSummary }> {
+    const res = await api.patch(`/distributors/${did}/plan`, plan);
+    return res.data;
+  },
+
   async getStats(): Promise<PlatformStats> {
     const res = await api.get<PlatformStats>('/distributors/stats');
     return res.data;

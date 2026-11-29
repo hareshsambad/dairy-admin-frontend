@@ -9,6 +9,7 @@ import { CustomersPage } from './pages/CustomersPage'
 import { CustomerProfilePage } from './pages/CustomerProfilePage'
 import { BillingPage } from './pages/BillingPage'
 import { MessagesPage } from './pages/MessagesPage'
+import { SubscriptionsPage } from './pages/SubscriptionsPage'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading, user } = useAuth()
@@ -57,6 +58,7 @@ export function App() {
         <Route path="transactions" element={<BillingPage />} />
         <Route path="billing" element={<BillingPage />} />
         <Route path="messages" element={<MessagesPage />} />
+        <Route path="subscriptions" element={<SubscriptionsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
