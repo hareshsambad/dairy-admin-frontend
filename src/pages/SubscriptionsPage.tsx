@@ -3,10 +3,11 @@ import { adminService } from '@/services/admin.service'
 import type { PlanSummary, PlanUpdate } from '@/services/admin.service'
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs'
 import { StatCard } from '@/components/dashboard/StatCard'
+import { attentionReason } from '@/lib/plan'
 import { CreditCard, IndianRupee, Loader2, MessageSquare, RefreshCw, Search, TrendingUp } from 'lucide-react'
 
 // Keep in sync with dairy-backend/src/distributors/plan.ts (backend recomputes on save).
-const SLABS = [100, 200, 300, 400, 500, 600, 700, 800, 900]
+const MAX_CUSTOMERS = 100_000
 const RATES = {
   monthly: { label: 'Monthly', price: 99, messages: 100 },
   biweekly: { label: 'Bi-weekly', price: 39, messages: 100 },
@@ -39,7 +40,7 @@ function preview(draft: PlanUpdate) {
   const keys = ['monthly', ...ADDONS.filter((k) => draft[k])] as (keyof typeof RATES)[]
   const blocks = draft.customers / 100
   const price = keys.reduce((s, k) => s + RATES[k].price, 0) * blocks
-  const quota = keys.reduce((s, k) => s + RATES[k].messages, 0) * blocks
+  const quota = Math.ceil(keys.reduce((s, k) => s + RATES[k].messages, 0) * blocks)
   const cost = quota * 0.15 + (draft.qr ? draft.customers * 0.6 : 0)
   const months = draft.periodMonths
   const discount = PERIODS.find((p) => p.months === months)?.discount ?? 0
@@ -69,8 +70,15 @@ function draftFrom(plan?: PlanSummary): PlanUpdate {
   }
 }
 
-/** Smallest slab that fits the distributor's current customers. */
-const suggestedSlab = (count: number) => SLABS.find((s) => s >= count) ?? 900
+const validCustomers = (n: number | null) => n === null || (Number.isInteger(n) && n >= 1 && n <= MAX_CUSTOMERS)
+type Filter = 'all' | 'active' | 'trial' | 'expired' | 'attention'
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'active', label: 'Paid' },
+  { key: 'trial', label: 'Trial' },
+  { key: 'expired', label: 'Expired' },
+  { key: 'attention', label: 'Needs attention' },
+]
 
 function StatusPill({ plan }: { plan?: PlanSummary }) {
   if (!plan) return null
@@ -90,6 +98,8 @@ export function SubscriptionsPage() {
   const [error, setError] = useState<string | null>(null)
   const [savingId, setSavingId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
 
   const load = useCallback(async () => {
     setIsLoading(true)
@@ -111,19 +121,23 @@ export function SubscriptionsPage() {
 
   const save = async (row: Row) => {
     setSavingId(row.did)
+    setRowErrors((e) => ({ ...e, [row.did]: '' }))
     try {
       const res = await adminService.updateDistributorPlan(row.did, drafts[row.did])
       setRows((list) => list.map((r) => (r.did === row.did ? { ...r, plan: res.plan } : r)))
       setDrafts((d) => ({ ...d, [row.did]: draftFrom(res.plan) }))
     } catch (err: any) {
-      alert(err?.response?.data?.message || 'Failed to save plan')
+      setRowErrors((e) => ({ ...e, [row.did]: err?.response?.data?.message || 'Failed to save plan' }))
     } finally {
       setSavingId(null)
     }
   }
 
+  const matches = (r: Row, f: Filter) =>
+    f === 'all' ? true : f === 'attention' ? !!attentionReason(r) : r.plan?.status === f
   const visible = rows.filter((r) => {
     const q = search.trim().toLowerCase()
+    if (!matches(r, filter)) return false
     return !q || r.dairyName.toLowerCase().includes(q) || r.user?.name?.toLowerCase().includes(q) || r.user?.phoneNumber?.includes(q)
   })
 
@@ -134,6 +148,10 @@ export function SubscriptionsPage() {
       trial: rows.filter((r) => r.plan?.status === 'trial').length,
       revenue: paid.reduce((s, r) => s + (r.plan?.price ?? 0), 0),
       margin: paid.reduce((s, r) => s + (r.plan?.margin ?? 0), 0),
+      // What trial/expired dairies would pay on the base plan sized to their current customers.
+      potential: rows
+        .filter((r) => r.plan?.status !== 'active' && r.customerCount > 0)
+        .reduce((s, r) => s + RATES.monthly.price * (r.customerCount / 100), 0),
     }
   }, [rows])
 
@@ -145,7 +163,7 @@ export function SubscriptionsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#192342] sm:text-3xl">Subscription Management</h1>
           <p className="mt-1 text-sm text-[#64748B]">
-            Pick each dairy's customer plan and message types. Monthly bill is always included; prices are per 100 customers.
+            Type how many customers each dairy pays for and pick message types; price, quota and margin update as you type. Rates are per 100 customers, charged pro-rata.
           </p>
         </div>
         <button
@@ -161,11 +179,26 @@ export function SubscriptionsPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard title="Paid Plans" value={String(totals.paid)} subtitle={`${totals.trial} on free trial`} icon={<CreditCard className="h-5 w-5" />} iconColor="blue" />
         <StatCard title="Monthly Revenue" value={rupee(totals.revenue)} subtitle="From paid plans" icon={<IndianRupee className="h-5 w-5" />} iconColor="green" />
-        <StatCard title="Monthly Margin" value={rupee(totals.margin)} subtitle="After max WhatsApp cost" icon={<TrendingUp className="h-5 w-5" />} iconColor="teal" />
-        <StatCard title="Message Rates" value="₹0.15 / ₹0.75" subtitle="Text / QR photo" icon={<MessageSquare className="h-5 w-5" />} iconColor="red" />
+        <StatCard title="Monthly Margin" value={rupee(Math.round(totals.margin))} subtitle={totals.revenue ? `${Math.round((totals.margin / totals.revenue) * 100)}% after max WhatsApp cost` : 'After max WhatsApp cost'} icon={<TrendingUp className="h-5 w-5" />} iconColor="teal" />
+        <StatCard title="Upsell Potential" value={rupee(Math.round(totals.potential))} subtitle="/month if every unpaid dairy took the base plan" icon={<MessageSquare className="h-5 w-5" />} iconColor="amber" />
       </div>
 
-      <div className="rounded-2xl border border-[#EAE9F2] bg-white p-4 shadow-sm">
+      <div className="space-y-3 rounded-2xl border border-[#EAE9F2] bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter by plan status">
+          {FILTERS.map((f) => (
+            <button
+              key={f.key}
+              role="tab"
+              aria-selected={filter === f.key}
+              onClick={() => setFilter(f.key)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                filter === f.key ? 'bg-[#4768E8] text-white' : 'bg-[#F8F7FB] text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {f.label} <span className="opacity-70">{rows.filter((r) => matches(r, f.key)).length}</span>
+            </button>
+          ))}
+        </div>
         <div className="relative">
           <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -205,12 +238,15 @@ export function SubscriptionsPage() {
                   const dirty = JSON.stringify(draft) !== JSON.stringify(draftFrom(row.plan))
                   const set = (patch: Partial<PlanUpdate>) => setDrafts((d) => ({ ...d, [row.did]: { ...draft, ...patch } }))
                   const tooSmall = !!draft.customers && draft.customers < row.customerCount
+                  const invalid = !validCustomers(draft.customers)
+                  const reason = attentionReason(row)
                   return (
                     <tr key={row.did} className="align-top">
                       <td className="px-5 py-4">
                         <div className="font-bold text-[#192342]">{row.dairyName}</div>
                         <div className="text-[11px] text-slate-500">{row.user?.name}</div>
                         <div className="text-[11px] text-slate-400">{row.customerCount} customers now</div>
+                        {reason && <div className="mt-1 inline-flex rounded-md bg-[#FFF7E6] px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309]">⚠ {reason}</div>}
                       </td>
                       <td className="px-5 py-4 space-y-1.5">
                         <StatusPill plan={row.plan} />
@@ -221,19 +257,40 @@ export function SubscriptionsPage() {
                         )}
                       </td>
                       <td className="px-5 py-4">
-                        <select
-                          aria-label={`Customer plan for ${row.dairyName}`}
-                          value={draft.customers ?? ''}
-                          onChange={(e) => set({ customers: e.target.value ? Number(e.target.value) : null })}
-                          className="rounded-xl border border-[#EAE9F2] bg-[#F8F7FB] px-3 py-1.5 text-xs font-semibold text-[#192342] focus:border-[#4768E8] focus:bg-white focus:outline-none"
-                        >
-                          <option value="">No plan (trial)</option>
-                          {SLABS.map((s) => (
-                            <option key={s} value={s}>
-                              Up to {s} customers{s === suggestedSlab(row.customerCount) ? ' (fits)' : ''}
-                            </option>
-                          ))}
-                        </select>
+                        <label className="block text-[11px] font-semibold text-slate-500" htmlFor={`cust-${row.did}`}>
+                          Customers in plan
+                        </label>
+                        <div className="mt-1 flex items-center gap-2">
+                          <input
+                            id={`cust-${row.did}`}
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={MAX_CUSTOMERS}
+                            step={1}
+                            placeholder="Trial"
+                            value={draft.customers ?? ''}
+                            onChange={(e) => set({ customers: e.target.value === '' ? null : Number(e.target.value) })}
+                            className={`w-28 rounded-xl border bg-[#F8F7FB] px-3 py-1.5 text-xs font-semibold text-[#192342] focus:bg-white focus:outline-none ${
+                              invalid ? 'border-[#DE3C4B]' : 'border-[#EAE9F2] focus:border-[#4768E8]'
+                            }`}
+                          />
+                          {row.customerCount > 0 && draft.customers !== row.customerCount && (
+                            <button
+                              type="button"
+                              onClick={() => set({ customers: row.customerCount })}
+                              className="text-[11px] font-semibold text-[#4768E8] hover:underline"
+                            >
+                              Use {row.customerCount}
+                            </button>
+                          )}
+                          {draft.customers !== null && (
+                            <button type="button" onClick={() => set({ customers: null })} className="text-[11px] text-slate-400 hover:underline">
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        {invalid && <div className="mt-1 text-[11px] text-[#DE3C4B]">Enter a whole number from 1 to {MAX_CUSTOMERS.toLocaleString('en-IN')}</div>}
                         <select
                           aria-label={`Billing period for ${row.dairyName}`}
                           value={draft.periodMonths}
@@ -277,7 +334,7 @@ export function SubscriptionsPage() {
                         </div>
                       </td>
                       <td className="px-5 py-4">
-                        {p ? (
+                        {p && !invalid ? (
                           <div className="space-y-0.5">
                             <div className="text-sm font-bold text-[#192342]">
                               {rupee(p.total)}
@@ -304,16 +361,25 @@ export function SubscriptionsPage() {
                       <td className="px-5 py-4 text-right">
                         <button
                           onClick={() => save(row)}
-                          disabled={!dirty || savingId === row.did}
+                          disabled={!dirty || invalid || savingId === row.did}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-[#4768E8] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#3a58d0] disabled:opacity-40"
                         >
                           {savingId === row.did && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           Save
                         </button>
+                        {dirty && !invalid && <div className="mt-1 text-[10px] font-semibold text-[#B45309]">Unsaved</div>}
+                        {rowErrors[row.did] && <div className="mt-1 ml-auto max-w-[160px] text-[11px] text-[#DE3C4B]">{rowErrors[row.did]}</div>}
                       </td>
                     </tr>
                   )
                 })}
+                {visible.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-5 py-10 text-center text-xs text-slate-500">
+                      No dairies match this filter.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

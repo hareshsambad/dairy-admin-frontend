@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { adminService } from '@/services/admin.service'
 import { StatCard } from '@/components/dashboard/StatCard'
+import { DashboardAnalytics } from '@/components/dashboard/DashboardAnalytics'
 import { formatCompactINR, formatINR } from '@/lib/utils'
 import type { PlatformStats } from '@/types'
 import {
@@ -133,6 +134,8 @@ export function AdminDashboard() {
               badgeVariant="neutral"
             />
           </div>
+
+          <DashboardAnalytics />
 
           {/* Platform Management Navigation Cards */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
