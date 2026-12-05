@@ -8,6 +8,7 @@ import type {
 
 export interface PlanSummary {
   status: 'trial' | 'active' | 'expired';
+  tier: 'starter' | 'standard' | 'custom' | null;
   customers: number | null;
   features: { monthly: boolean; biweekly: boolean; weekly: boolean; daily: boolean; qr: boolean };
   quota: number;

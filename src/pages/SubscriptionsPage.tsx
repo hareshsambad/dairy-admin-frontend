@@ -83,7 +83,8 @@ const FILTERS: { key: Filter; label: string }[] = [
 function StatusPill({ plan }: { plan?: PlanSummary }) {
   if (!plan) return null
   const map = {
-    active: ['bg-[#EBF7EE] text-[#1E8E42]', 'Paid plan'],
+    // Starter/Standard are bought in the app; saving here turns the dairy into a Custom plan.
+    active: ['bg-[#EBF7EE] text-[#1E8E42]', ({ starter: 'Starter plan', standard: 'Standard plan' } as Record<string, string>)[plan.tier ?? ''] ?? 'Custom plan'],
     trial: ['bg-[#FFF7E6] text-[#B45309]', `Trial till ${plan.trialEndsAt.slice(0, 10)}`],
     expired: ['bg-[#FEECEE] text-[#DE3C4B]', 'Trial ended'],
   } as const
